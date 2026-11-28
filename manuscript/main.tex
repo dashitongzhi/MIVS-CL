@@ -1,0 +1,217 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{placeins}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\emergencystretch=1.2em
+\renewcommand{\dbltopfraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\renewcommand{\textfraction}{0.08}
+
+\hyphenation{op-tical net-works semi-conduc-tor multi-omics spectral clustering subspace mo-dal-i-ties im-pu-ta-tion bi-o-log-i-cal}
+
+\begin{document}
+
+\markboth{IEEE TRANSACTIONS PREPRINT}{CAO: SCALE-INVARIANT STIEFEL SEPARATION AND MASK-AWARE CONSENSUS GRAPH LEARNING}
+
+\title{Scale-Invariant Orthogonal Variable Separation and Mask-Aware Consensus Graph Learning for Incomplete Multi-Omics Cancer Subtyping}
+
+\author{Hugo Cao\thanks{H.~Cao is with the Department of Automation. Source code, Colab A100 benchmarks, and tables are provided in the project repository.}}
+
+\maketitle
+
+\begin{abstract}
+Matrix variable separation isolates shared biological structure from platform-specific nuisance variance before unsupervised spectral clustering. Yet clinical multi-omics cohorts often suffer from mismatched feature dimensions, weak consensus eigengaps, and incomplete patient assay blocks where zero imputation distorts similarity graphs. To address these bottlenecks, we introduce \textbf{MIVS-CL} (\emph{Mask-Aware Incomplete Multi-Omics Variable Separation with Closed-Loop Graph Learning}). First, shared subtype factors and modality-specific nuisance factors evolve on mutually orthogonal Stiefel manifolds under squared operator-norm normalization across assays. Second, unobserved patient entries are imputed online inside the shared latent space while pairwise graph fusion runs strictly across co-observed patient intersections. Third, a closed-loop reliability sensor scores each view over observed patients and feeds back to both the consensus graph and the shared representation. Evaluated on $10$ The Cancer Genome Atlas (TCGA) cohorts ($N=3{,}113$ patients, $1{,}235$ mortality events) against seven baselines using 5{,}000-permutation log-rank tests, MIVS-CL achieves significant survival stratification ($p_{\mathrm{perm}}<0.05$) on $5/10$ cohorts with median $-\log_{10}(p_{\mathrm{perm}})=1.248$ (vs.\ $1.049$ MCGC, $0.659$ MIVS-OpenLoop, and $0.617$ Subtype-GAN), reaching $23/40$ across $k \in \{3,4,5,6\}$. Under $10\%\text{--}50\%$ missing modalities, MIVS-CL exceeds mask-aware NEMO and zero-imputed graph or deep baselines on subtype retention and survival separation. External checks confirm alignment with PAM50 subtypes ($p=3.84\times 10^{-144}$, $97.6\%$ Basal purity), independent Age- and Stage-adjusted Cox hazard ratios ($c$-index $0.797$), and Reactome estrogen/ERBB pathway enrichment ($\mathrm{FDR}=1.77\times 10^{-8}$).
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cancer subtyping, incomplete multi-omics, variable separation, Stiefel manifold, adaptive graph learning, survival analysis.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+\IEEEPARstart{I}{ntegrative} molecular stratification combines complementary assays (mRNA transcriptomics, DNA methylation, and microRNA expression) to identify clinically actionable cancer subtypes tied to tumor lineage, prognosis, and pathway activity \cite{hoadley2018cell,rappoport2018multi}. Because molecular platforms vary in feature dimension, signal-to-noise ratio, and batch artifacts, unsupervised integration must isolate shared oncogenic patterns while filtering modality-unique nuisance variance.
+
+Recent methods span similarity diffusion such as SNF \cite{wang2014snf}, partial-data neighborhood fusion in NEMO \cite{rappoport2019nemo}, perturbation clustering in PINSPlus \cite{nguyen2019pinsplus}, consensus graph learners including CLR \cite{nie2016clr}, MVGL \cite{zhan2018mvgl}, and MCGC \cite{zhan2019mcgc}, incomplete multi-view spectral models \cite{wen2020imsc,wen2021gimc}, deep generative or attention networks such as Subtype-GAN \cite{yang2021subtypegan} and MOMA \cite{moon2022moma}, and matrix variable-separation frameworks \cite{lock2013jive,mo2013iclusterplus,liang2026mavs} that split multi-assay cohorts into shared structure and platform variance.
+
+Applying feedforward variable-separation models to clinical oncology cohorts still faces three practical obstacles:
+\begin{enumerate}
+    \item \emph{Cross-assay scale imbalance}: Gene expression panels ($2{,}000$ features) and smaller miRNA panels ($534\text{--}901$ features) exert unequal gradient influence during joint factorization unless normalized by intrinsic spectral scale.
+    \item \emph{Incomplete clinical patient blocks}: Real cohorts frequently omit entire assays for subsets of patients. Substituting zeros corrupts Euclidean k-NN neighborhoods, while complete-case filtering discards scarce clinical records \cite{rappoport2019nemo,wen2020imsc}.
+    \item \emph{Decoupled view weighting and weak eigengaps}: Open-loop modality weights computed from initial reconstruction energy ignore downstream spectral partition quality \cite{ng2001spectral,vonluxburg2007tutorial} and cannot iteratively correct moderate cross-assay discrepancies.
+\end{enumerate}
+
+We address all three challenges in \textbf{MIVS-CL} (Fig.~\ref{fig:p1_framework}) with three contributions:
+\begin{itemize}
+    \item \textbf{Scale-invariant orthogonal factorization}: Shared ($Z$) and nuisance ($U^{(v)}$) factors evolve on mutually orthogonal Stiefel manifolds using polar retraction \cite{edelman1998geometry} and operator-norm balancing ($\sigma_{\max}^2$).
+    \item \textbf{Online subspace mask imputation and co-observed fusion}: Unobserved rows reconstruct directly inside each iteration from shared factors ($\hat{X}_i^{(v)} = Z_i P^{(v)}$), while similarity graphs fuse strictly across co-observed sample pairs.
+    \item \textbf{Closed-loop consensus refinement}: Observed-mask modality cuts and calibrated residuals drive simplex mirror-descent view weights \cite{beck2003mirror} alongside Ky Fan trace pruning \cite{fan1949theorem} to widen subtype separation.
+\end{itemize}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/p1_fig1_framework.pdf}
+    \caption{Architecture of MIVS-CL for clinical and incomplete multi-omics subtyping. Shared subtype factors $Z$ and modality-specific orthogonal factors $U^{(v)}$ evolve with operator-norm balancing while imputing unobserved patient rows online. Co-observed sample graphs feed a consensus affinity matrix with closed-loop cut-and-residual view weighting.}
+    \label{fig:p1_framework}
+\end{figure*}
+
+\section{Related Work}
+
+\subsection{Multi-Omics Subtyping and Matrix Variable Separation}
+Early statistical frameworks such as iCluster+ \cite{mo2013iclusterplus} and JIVE \cite{lock2013jive} separated joint variation from dataset-specific components through generalized linear or low-rank projections. Network methods including SNF \cite{wang2014snf} and Seurat-WNN \cite{hao2021seuratv4} moved fusion to sample affinity graphs using message passing or local modality prediction ratios. Deep multimodal encoders, such as Subtype-GAN \cite{yang2021subtypegan} and MOMA \cite{moon2022moma}, learn nonlinear latent spaces or gene-module attention weights, though adversarial encoders often need large cohorts to stabilize. Similarly, MAVS \cite{liang2026mavs} is a deep multi-task attention-guided autoencoder that pairs preprocessing matrix completion with contrastive variable separation and post-hoc spectral clustering, without closed-loop partition feedback or Stiefel orthogonality constraints. MIVS-CL instead couples operator-norm Stiefel geometry, online latent missing-block imputation, and closed-loop partition feedback.
+
+\subsection{Incomplete Multi-View and Consensus Graph Learning}
+Handling partially observed views is essential in clinical multi-omics deployment. NEMO \cite{rappoport2019nemo} avoids imputation altogether by averaging relative similarity graphs strictly across observed sample pairs, preserving accuracy without reconstructing missing blocks. In machine learning, adaptive graph learners for incomplete data \cite{wen2020imsc,wen2021gimc} infer missing similarities alongside consensus structure, whereas Constrained Laplacian Rank methods (CLR \cite{nie2016clr}, MVGL \cite{zhan2018mvgl}, MCGC \cite{zhan2019mcgc}) enforce $c$ connected components through Ky Fan's eigenvalue theorem \cite{fan1949theorem}. Rather than separating imputation from clustering in two stages, MIVS-CL performs shared latent imputation inside each update of $Z(t)$ and couples co-observed graph fusion with smooth simplex reliability feedback.
+
+\section{Methodology}
+
+Let $\{X^{(v)} \in \mathbb{R}^{n \times d_v}\}_{v=1}^V$ denote $V$ biological assays over $n$ aligned patients with binary observation masks $m^{(v)} \in \{0,1\}^n$ ($m_i^{(v)} = 1$ iff assay $v$ is measured for patient $i$) and target subtype count $c$. Each observed row set is standardized per feature to zero mean and unit variance, scaled inversely by effective observed dimension $\sqrt{d_v n_{\mathrm{obs},v}/n}$ so baseline Frobenius norms scale comparably with $n$, with unobserved rows initialized to zero. Let $\Delta^V$ denote the $V$-dimensional probability simplex.
+
+\subsection{Scale-Invariant Stiefel Separation and Online Imputation}
+At iteration $t \in \{0,\dots,T-1\}$, MIVS-CL maintains an orthonormal shared factor $Z(t) \in \mathbb{R}^{n \times r}$ and assay-specific factors $U^{(v)}(t) \in \mathbb{R}^{n \times r_v}$ obeying $Z^\top Z = I_r$ and $Z^\top U^{(v)} = 0$. Each completed modality obeys
+\begin{equation}
+\hat{X}_i^{(v)}(t) =
+\begin{cases}
+X_i^{(v)}, & m_i^{(v)} = 1, \\
+Z_i(t) P^{(v)}(t), & m_i^{(v)} = 0,
+\end{cases}
+\label{eq:p1_impute}
+\end{equation}
+where loadings $P^{(v)}$ and $Q^{(v)}$ encode shared and nuisance coordinates, respectively, keeping residual errors decoupled from unmeasured blocks. Let $\Pi_{\mathcal{S}}(M) = U_M V_M^\top$ denote polar retraction onto the Stiefel manifold \cite{edelman1998geometry}. To equalize gradient scale across platforms of mismatched dimensionality, we precompute squared operator norms $s_v^2 = \sigma_{\max}^2(\hat{X}^{(v)}(0)) + 10^{-8}$ and update $Z(t)$ via geodesic blending:
+\begin{equation}
+\begin{aligned}
+G_Z(t) &= \lambda_Z \tilde{S} Z(t) + \sum_{v=1}^V \frac{w_v(t)}{s_v^2} X_{\mathrm{sh}}^{(v)} P^{(v)\top}, \\
+Z(t+1) &= \Pi_{\mathcal{S}}\!\left((1-\eta_Z) Z(t) + \eta_Z \Pi_{\mathcal{S}}(G_Z(t))\right),
+\end{aligned}
+\label{eq:p1_zupdate}
+\end{equation}
+where $X_{\mathrm{sh}}^{(v)} = \hat{X}^{(v)} - U^{(v)} Q^{(v)}$ and $\tilde{S} = D_S^{-1/2} S D_S^{-1/2}$ is the normalized consensus affinity. Orthogonal complements on $Z(t+1)^\perp$ are factored by thin SVD into $U^{(v)}(t+1)$, which gives exact projections $Q^{(v)}$ and $P^{(v)}$ while missing entries evolve smoothly inside the span of $Z(t+1)$.
+
+\input{tables/p1_tab1_cohorts.tex}
+
+\subsection{Co-Observed Adaptive Graph Fusion and Eigengap Refinement}
+Every five iterations prior to termination, softly denoised embeddings $\bar{X}_{\mathrm{sh}}^{(v)} = \hat{X}^{(v)} - \beta_u U^{(v)} Q^{(v)}$ ($\beta_u = 0.35$) refresh sparse self-tuning $k_{\mathrm{nn}}$-NN affinities $A^{(v)} \in \mathbb{R}^{n \times n}$ computed strictly among observed sample pairs $m_i^{(v)} m_j^{(v)} = 1$, using Zelnik--Manor local scale variances and symmetric normalization \cite{vonluxburg2007tutorial,rappoport2019nemo}. To combine heterogeneous incomplete graphs without zero-imputation distortion, weighted consensus fusion operates solely over co-observed patient intersections:
+\begin{equation}
+S_{\mathrm{w},ij}(t) = \frac{\sum_{v=1}^V w_v(t)\, m_i^{(v)} m_j^{(v)} A_{ij}^{(v)}(t)}{\sum_{v=1}^V w_v(t)\, m_i^{(v)} m_j^{(v)} + \varepsilon_{\mathrm{pair}}},
+\label{eq:p1_coobs}
+\end{equation}
+reverting to shared latent neighbors from $Z(t)$ only if a patient pair shares zero co-observed modalities. Let $L(S) = I_n - \tilde{S}$ be the normalized Laplacian and $F(t) \in \mathbb{R}^{n \times c}$ hold its bottom-$c$ eigenvectors. After warmup ($t \ge t_{\mathrm{warm}}$), pairwise row-normalized embedding distances $H_{ij}(t) = \|\hat{f}_i - \hat{f}_j\|_2^2$ prune weak cross-cluster edges against Ky Fan's trace violation $J_{\mathrm{spec}}(t) = \operatorname{Tr}(F(t)^\top L(S(t)) F(t))$ \cite{fan1949theorem}:
+\begin{equation}
+\tilde{S}_{\mathrm{tgt}}(t) = \operatorname{clip}_+\!\left(S_{\mathrm{w}}(t) - \frac{\gamma_{\mathrm{prune}}\,\mu(t)}{k_{\mathrm{nn}}}\, H(t)\right),
+\label{eq:p1_prune}
+\end{equation}
+where $\gamma_{\mathrm{prune}} = 0.14$ scales the pruning penalty. After zeroing the diagonal and symmetrizing row-normalized $\bar{S}_{\mathrm{tgt}}(t)$, the consensus graph updates as $S(t+1) = (1-\eta_S) S(t) + \eta_S \bar{S}_{\mathrm{tgt}}(t)$ and the dual gain evolves via $\mu(t+1) = \operatorname{clip}_{[0,\mu_{\max}]}\!\big(\mu(t) + \eta_\mu(J_{\mathrm{spec}}(t) - \varepsilon_{\mathrm{spec}})\big)$ ($\eta_\mu = 0.05$, $\varepsilon_{\mathrm{spec}} = 0.02$).
+
+\subsection{Mask-Aware Reliability Sensor and Smooth Simplex Weighting}
+Because raw Frobenius reconstruction residuals penalize higher-dimensional views, we compute the effective degree-of-freedom factor $\phi_v$ and calibrated observed-row residual $\tilde{r}_v(t)$ strictly across $m_i^{(v)} = 1$:
+\begin{equation}
+\begin{aligned}
+\phi_v &= \max\!\left(0.25,\; 1 - \frac{r + r_v}{\min(n_{\mathrm{obs},v}, d_v) + r + r_v}\right), \\
+\tilde{r}_v(t) &= \frac{\|\operatorname{diag}(m^{(v)})(X^{(v)} - Z P^{(v)} - U^{(v)} Q^{(v)})\|_F^2}{\phi_v \|\operatorname{diag}(m^{(v)}) X^{(v)}\|_F^2}.
+\end{aligned}
+\end{equation}
+Let $L_v$ denote the normalized Laplacian over observed rows of view $v$, $F_v$ its bottom-$c$ eigenvectors, and $J_{\mathrm{spec},v}(t) = \operatorname{Tr}(F_v^\top L_v F_v)$ its intrinsic spectral cut. Combining intrinsic clarity, consensus cut consistency, and calibrated residual yields the view reliability score:
+\begin{equation}
+e_v(t) = \frac{1}{c} J_{\mathrm{spec},v}(t) + \frac{\gamma_{\mathrm{cons}}}{c}\operatorname{Tr}\!\left(F(t)^\top L_v F(t)\right) + \gamma_{\mathrm{rec}}\,\tilde{r}_v(t).
+\label{eq:p1_sensor}
+\end{equation}
+With leaky integration $I_v(t) = (1 - \beta_I) I_v(t-1) + \beta_I \tilde{e}_v(t)$ ($\beta_I = 0.40$) over centered scores $\tilde{e}_v(t) = e_v(t) - \frac{1}{V}\sum_j e_j(t)$, the accumulated error $u_v(t) = e_v(t) + \kappa_I I_v(t)$ updates weights by Kullback--Leibler mirror descent on $\Delta^V$ \cite{beck2003mirror}:
+\begin{equation}
+w_v(t+1) = \frac{w_v(t)^{1-\eta_w}\exp\!\left(-\frac{\eta_w}{\tau}\tilde{u}_v(t)\right)}{\sum_{j=1}^V w_j(t)^{1-\eta_w}\exp\!\left(-\frac{\eta_w}{\tau}\tilde{u}_j(t)\right)},
+\label{eq:p1_weights}
+\end{equation}
+where $\tilde{u}_v$ is zero-centered across views. At $t=T$ ($T=45$), final subtype assignments $\hat{y}$ come from $k$-means clustering on row-normalized $F(T)$. Algorithm~1 summarizes the procedure. Default parameters stay fixed across cohorts ($r=24$, $r_v=6$, $\lambda_Z=2.0$, $\eta_Z=\eta_S=0.35$, $\gamma_{\mathrm{rec}}=0.30$, $\gamma_{\mathrm{cons}}=0.08$, $\gamma_{\mathrm{prune}}=0.14$, $\eta_w=0.30$, $\kappa_I=0.35$, $\tau=0.20$, $\mu_{\max}=0.12$). Each iteration performs thin-SVD retractions, matrix projections, and spectral eigendecomposition in $O\!\big(T(\sum_{v=1}^V n d_v (r + r_v) + n^2 c)\big)$ time and $O(n^2 + \sum_v n d_v)$ memory, explaining why $45$ closed-loop iterations take $\sim 3.3\text{ s}$ on A100 versus single-pass NEMO's $0.09\text{ s}$.
+
+\vspace{4pt}
+\noindent\begin{minipage}{\columnwidth}
+\scriptsize
+\begin{tabular}{@{}p{0.97\columnwidth}@{}}
+\toprule
+\textbf{Algorithm 1: MIVS-CL Iterative Subspace \& Graph Learning} \\
+\midrule
+\textbf{Input:} Assays $\{X^{(v)}\}_{v=1}^V$, masks $\{m^{(v)}\}_{v=1}^V$, cluster count $c$. \\
+\textbf{Init:} Scale views; init $Z(0)$ via SVD; init $P^{(v)}, U^{(v)}, Q^{(v)}$, graphs $A^{(v)}$, $w_v(0)=1/V$, $I_v(0)=0$, $\mu(0)=0$. \\
+\textbf{for} $t = 0, \dots, T-1$ \textbf{do} \\
+\quad 1. Impute missing rows via \eqref{eq:p1_impute} and update $Z(t+1)$ on Stiefel manifold via \eqref{eq:p1_zupdate}. \\
+\quad 2. Project orthogonal complements on $Z(t+1)^\perp$ to update $U^{(v)}, Q^{(v)}, P^{(v)}$. \\
+\quad 3. \textbf{if} $(t+1)\bmod 5 = 0$ \textbf{then} refresh co-observed $k_{\mathrm{nn}}$-NN affinities $A^{(v)}$. \\
+\quad 4. Fuse $S_{\mathrm{w}}(t)$ via \eqref{eq:p1_coobs}; if $t \ge t_{\mathrm{warm}}$, prune via \eqref{eq:p1_prune} and update $S(t+1), \mu(t+1)$. \\
+\quad 5. Compute bottom-$c$ eigenvectors $F(t+1)$, sensor $e_v(t)$ via \eqref{eq:p1_sensor}, and $w(t+1)$ via \eqref{eq:p1_weights}. \\
+\textbf{end for} \\
+\textbf{Output:} Subtype labels $\hat{y}$ via $k$-means on row-normalized $F(T)$. \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\vspace{4pt}
+
+\section{Experimental Setup}
+
+\input{tables/p1_tab2_main_benchmark.tex}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.81\textwidth]{figures/p1_fig2_tcga_benchmark.pdf}
+    \caption{Multi-omics cancer subtyping across 10 TCGA cohorts ($N=3{,}113$). (a) Exact 5{,}000-permutation log-rank $-\log_{10}(p_{\mathrm{perm}})$ heatmap across eight integration algorithms (asterisks denote $p_{\mathrm{perm}}<0.05$; bold indicates cohort maximum). (b) Robustness across cluster counts $k \in \{3,4,5,6\}$ (40 cohort--$k$ runs per method).}
+    \label{fig:p1_benchmark}
+\end{figure*}
+
+\subsection{TCGA and Incomplete Multi-Omics Benchmarks}
+We evaluated all methods on the $10$ TCGA multi-omics cancer cohorts curated by Rappoport and Shamir \cite{rappoport2018multi} (Table~\ref{tab:p1_cohorts}: AML, BIC, COAD, GBM, KIRC, LIHC, LUSC, OV, SARC, and SKCM; $N=3{,}113$ patients and $1{,}235$ survival events). Tumor samples sharing primary aliquot barcodes ($15$-character IDs where $\ge 40$ intersections exist, and deduplicated $12$-character patient IDs on BIC, GBM, and LUSC) were aligned across gene expression (\texttt{exp}), DNA methylation (\texttt{methy}), miRNA (\texttt{mirna}), and overall survival. Matrices exceeding raw intensity $50$ underwent $\log_2(1+x)$ transformation and top-$2{,}000$ variance filtering under benchmark subtype counts ($k=5$ for BIC; $k=4$ elsewhere).
+
+Clean runs were evaluated using 5{,}000-permutation log-rank tests (\texttt{lifelines} \cite{davidsonpilon2019lifelines}), Benjamini--Hochberg false discovery rate ($q_{\mathrm{perm}}$), Silhouette cohesion, and NVIDIA A100-SXM4-40GB GPU wall-clock runtime (\texttt{PyTorch 2.14} \cite{paszke2019pytorch}). We compared MIVS-CL against seven baselines: SNF, NEMO, MCGC, \texttt{Seurat-\allowbreak WNN}, \texttt{Subtype-\allowbreak GAN}, \texttt{Attention-\allowbreak MOAE} (a multi-view autoencoder with learned view-level attention gating trained for $100$ epochs), and \texttt{MIVS-\allowbreak OpenLoop} (an open-loop matrix variable-separation ablation using fixed reconstruction-based weights without closed-loop reliability feedback or mask-aware subspace imputation). We also tested cluster-count sensitivity over $k \in \{3,4,5,6\}$ ($40$ tests per method, 2{,}000 permutations) and incomplete-omics retention on BIC, KIRC, LIHC, and GBM. For incomplete runs, we dropped whole assay blocks at random for $10\%$, $30\%$, and $50\%$ of patients across three seeds (keeping $\ge 1$ observed modality per patient), comparing MIVS-CL against NEMO \cite{rappoport2019nemo} and zero-imputed SNF, \texttt{MIVS-\allowbreak OpenLoop}, and \texttt{Subtype-\allowbreak GAN}.
+
+\subsection{Clinical Subtype Alignment, Cox PH, and Pathways}
+Beyond internal clustering metrics, Pan-Cancer Atlas clinical annotations for TCGA BRCA, KIRC, LIHC, and GBM were retrieved from the cBioPortal API. Agreement with external PAM50 and CNS classifications was quantified using Pearson $\chi^2$, Cram\'er's $V$, purity, and NMI. Prognostic independence was tested with multivariable Cox proportional hazards regression adjusted for patient Age ($+10$~yr) and AJCC Pathologic Stage (I--IV). Differentially expressed genes on BIC and KIRC (Kruskal--Wallis $\mathrm{FDR}<0.01$) were analyzed for Reactome pathway over-representation \cite{milacic2024reactome}. For reproducibility, MIVS-CL corresponds to the smooth mirror-descent variant without hard dead-zone thresholding.
+
+\section{Experimental Results}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/p1_fig3_partial_omics.pdf}
+    \caption{Incomplete multi-omics stress test ($0\%\text{--}50\%$ missing assays across 4 cohorts, $\pm 1$ SE) and 10-TCGA modality ablation. (a) Clean ARI retention. (b) Survival $-\log_{10}(p_{\mathrm{asymp}})$. (c) Single/dual/tri-omics and orthogonal nuisance-subspace (\texttt{w/o Var.\allowbreak{} Sep.}) ablations with mean learned view weights.}
+    \label{fig:p1_partial}
+\end{figure*}
+
+\input{tables/p1_tab3_partial_ablation.tex}
+
+\subsection{10-TCGA Survival Benchmark and $k$-Sensitivity Analysis}
+Table~\ref{tab:p1_benchmark} and Fig.~\ref{fig:p1_benchmark} compare MIVS-CL with seven integration baselines across all $10$ TCGA cohorts. MIVS-CL reaches significant survival separation ($p_{\mathrm{perm}} < 0.05$) in \textbf{5/10} cohorts: AML ($p=0.0018$), BIC ($0.0470$), GBM ($0.0008$), KIRC ($0.0042$), and LIHC ($0.0276$). Three cohorts pass Benjamini--Hochberg correction ($q_{\mathrm{perm}} < 0.05$: GBM, AML, and KIRC), and SARC approaches the threshold ($0.0680$). Overall, MIVS-CL matches SNF and \texttt{Attention-\allowbreak MOAE} in permutation-significant count while outperforming \texttt{MIVS-\allowbreak OpenLoop} ($3/10$), NEMO ($4/10$), MCGC ($4/10$), \texttt{Seurat-\allowbreak WNN} ($4/10$), and \texttt{Subtype-\allowbreak GAN} ($3/10$).
+
+Compared with \texttt{MIVS-\allowbreak OpenLoop}, MIVS-CL improves survival significance on $7/10$ cohorts, raises mean $-\log_{10}(p_{\mathrm{perm}})$ from $1.056$ to $1.299$, nearly doubles median significance ($0.659 \rightarrow 1.248$), and increases Silhouette cohesion ($0.509$ vs.\ $0.474$). Clear trade-offs appear across methods. MCGC attains the highest mean survival ($1.545$, driven largely by BIC $=3.70$) and Silhouette ($0.795$), whereas NEMO ($1.409$) and \texttt{Seurat-\allowbreak WNN} ($1.400$) reach $4/10$ BH-FDR significance in under $0.1\text{ s}$. \texttt{Attention-\allowbreak MOAE} has a marginally higher median ($1.255$) at low latent compactness ($0.240$), while \texttt{Subtype-\allowbreak GAN} trails overall ($0.773$ mean, $0/10$ FDR-sig). Across $k \in \{3,4,5,6\}$ (Fig.~\ref{fig:p1_benchmark}(b)), MIVS-CL achieves $23/40$ significant partitions ($8/10$ at $k=6$), ahead of SNF ($21/40$), NEMO ($21/40$), \texttt{MIVS-\allowbreak OpenLoop} ($18/40$), \texttt{Attention-\allowbreak MOAE} ($18/40$), and \texttt{Subtype-\allowbreak GAN} ($9/40$), and one cohort--$k$ cell behind MCGC and \texttt{Seurat-\allowbreak WNN} ($24/40$).
+
+\subsection{Incomplete Multi-Omics Retention and Component Ablations}
+\input{tables/p1_tab4_clinical_bio.tex}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.61\textwidth]{figures/p1_fig4_clinical_biology.pdf}
+    \caption{Clinical and biological validation of MIVS-CL subtypes. (a) BIC Kaplan--Meier survival curves ($n=623$, $p_{\mathrm{perm}}=0.0470$). (b) PAM50 contingency matrix ($n=541$, $97.6\%$ Basal purity in C3). (c) Multivariable Cox PH hazard ratios adjusted for Age and AJCC Stage. (d) Top Reactome enriched pathways from BIC differential genes (dashed threshold: $\mathrm{FDR}=0.05$).}
+    \label{fig:p1_clinical}
+\end{figure*}
+
+Fig.~\ref{fig:p1_partial} and Table~\ref{tab:p1_partial_ablation}(a) evaluate subtype stability when $10\%$, $30\%$, or $50\%$ of patient assay blocks are missing at random. At $10\%$ missingness, MIVS-CL reaches the highest clean-subtype ARI retention ($0.751$ vs.\ $0.708$ NEMO and $0.641$ SNF), highest clustering accuracy ($0.901$ vs.\ $0.861$ NEMO), and strongest prognostic separation ($-\log_{10}p_{\mathrm{asymp}} = 2.509$ vs.\ $2.346$ NEMO and $1.522$ zero-imputed MIVS-OpenLoop). At severe $30\%$ and $50\%$ missingness, zero-imputed baselines degrade rapidly: SNF survival drops to $0.959$ and $0.412$, MIVS-OpenLoop drops to $0.658$, and Subtype-GAN ARI falls below $0.02$. MIVS-CL preserves structural label alignment and significant survival boundaries ($2.099$ at $30\%$; $1.351$ at $50\%$, above NEMO's $1.621$ and $0.953$). Table~\ref{tab:p1_partial_ablation}(a) compares native partial-view NEMO with standard complete-data baselines zero-imputed on missing blocks; dedicated incomplete-graph matrix solvers such as IMSC-AGL and GIMC \cite{wen2020imsc,wen2021gimc} remain natural targets for extended comparison.
+
+Table~\ref{tab:p1_partial_ablation}(b) isolates each architectural component on complete data. Replacing smooth reliability weighting with a hard dead-zone threshold ($\delta_{\mathrm{dz}} = 0.14$) lowers significant cohorts from $5/10$ to $4/10$ and drops median survival significance ($1.248 \rightarrow 0.845$) because hard thresholds mute modest cross-platform differences among clean assays. Removing integral smoothing (\texttt{P-only}) reduces median significance to $0.809$, while omitting spectral-gap pruning (\texttt{w/o Spec.\allowbreak Ref.}) lowers both significance ($0.887$) and Silhouette ($0.481$ vs.\ $0.509$). Uniform fixed weights (\texttt{Uniform w/o FB}) reach a higher arithmetic mean ($1.534$) on curated complete TCGA sets yet show lower median consistency ($1.220$), lower Silhouette compactness ($0.497$), and $4/10$ cohort significance. Closed-loop weighting therefore trades peak outlier cohorts for stable cross-cohort performance when assay quality diverges. Because sparse $k$-NN graphs refresh every five steps, the solver runs as an empirical alternating scheme without a formal global fixed-point proof.
+
+Fig.~\ref{fig:p1_partial}(c) and \texttt{w/o Var.\allowbreak{} Sep.} in Table~\ref{tab:p1_partial_ablation}(b) report 10-TCGA modality and subspace ablations ($5{,}000$ permutations). Omitting $U^{(v)}$ drops significant cohorts from $5/10$ to $3/10$, median $-\log_{10}(p_{\mathrm{perm}})$ to $0.681$, and Silhouette to $0.487$. Single assays yield $1/10$ for \texttt{miRNA} (mean $0.864$, median $0.669$) and $5/10$ for \texttt{mRNA} ($1.490$) and \texttt{Methy} ($1.550$); dual subsets yield $3/10$ (\texttt{mRNA+Methy} $0.846$), $4/10$ (\texttt{Methy+miRNA} $0.737$), and $5/10$ (\texttt{mRNA+miRNA} $1.159$). Full tri-omics MIVS-CL preserves cross-cohort consistency ($1.240$ CPU / $1.248$ A100) and unlocks synergy on LIHC ($1.559$ vs.\ $\le 0.860$ for subsets), while closed-loop weights ($w_{\mathrm{Methy}}=0.494$, $w_{\mathrm{mRNA}}=0.386$, $w_{\mathrm{miRNA}}=0.119$, range $0.081\text{--}0.170$) downweight the weakest assay without labels.
+
+\subsection{Clinical Concordance, Multivariable Cox PH, and Pathways}
+External biological validations appear in Table~\ref{tab:p1_clinical} and Fig.~\ref{fig:p1_clinical}. In breast invasive carcinoma (BIC, $n=541$ Pan-Cancer matched patients), MIVS-CL's $k=5$ unsupervised clusters align with clinical PAM50 molecular classes ($\chi^2 = 725.96$, $p = 3.84 \times 10^{-144}$, Cram\'er's $V = 0.579$, $\mathrm{purity}=0.680$, $\mathrm{NMI}=0.407$). Specifically, Cluster~C3 isolates $83/85$ Basal-like tumors ($97.6\%$ purity), C2 groups $126$ LumA and $41$ LumB tumors ($98.2\%$ Luminal), and C1 concentrates $31/36$ HER2-enriched tumors (Fig.~\ref{fig:p1_clinical}(b)). On glioblastoma (GBM, $n=76$), unsupervised groups also match CNS annotations ($\chi^2 = 82.17$, $p = 1.27\times 10^{-15}$, $V=0.735$, $\mathrm{purity}=0.961$).
+
+In multivariable Cox proportional hazards regression adjusted for Age ($+10$~yr) and AJCC Pathologic Stage (Fig.~\ref{fig:p1_clinical}(c)), MIVS-CL subtypes retain independent prognostic hazard ratios in BIC ($n=615$, $c\text{-index}=0.797$: C1 vs.\ C5 $\mathrm{HR}=2.92$, $p=9.4\times 10^{-4}$; C3 vs.\ C5 $\mathrm{HR}=1.98$, $p=0.0377$, independent of Stage $\mathrm{HR}=2.45$) and LIHC ($n=335$, $c\text{-index}=0.648$: C4 vs.\ C3 $\mathrm{HR}=1.85$, $p=0.0260$). In KIRC ($n=174$, $c\text{-index}=0.800$), Stage absorbs part of unadjusted subtype variance ($\mathrm{HR}=2.34$, $p=0.0850$), whereas Age dominates GBM hazard ($p=3.6\times 10^{-6}$). Kruskal--Wallis testing identifies $2{,}879$ subtype-associated genes in BIC ($\mathrm{FDR}<0.01$). Reactome analysis of the top $150$ genes recovers hormone and ERBB pathways (Fig.~\ref{fig:p1_clinical}(d)), led by \emph{Estrogen-dependent gene expression} ($\mathrm{FDR}=1.77\times 10^{-8}$), \emph{ESR-mediated signaling} ($2.85\times 10^{-7}$), \emph{Signaling by Nuclear Receptors} ($4.79\times 10^{-5}$), and \emph{Nuclear signaling by ERBB4} ($9.80\times 10^{-5}$). For KIRC, top nominal Reactome hits include \emph{Aquaporin glycerol transport} ($p=4.89\times 10^{-4}$) and \emph{NR1H3/NR1H2 cholesterol transport} ($p=7.41\times 10^{-4}$), though none survive Benjamini--Hochberg correction ($\mathrm{FDR}=0.145$).
+
+\section{Discussion and Conclusion}
+
+MIVS-CL provides a standalone mask-aware variable-separation and closed-loop graph learning method for incomplete cancer subtyping, leading to three empirical conclusions. First, operator-norm Stiefel balancing and closed-loop view weighting raise clean 10-TCGA median survival significance to $1.248$ (vs.\ $0.659$ MIVS-OpenLoop and $0.617$ Subtype-GAN) and reach $23/40$ stability across cluster-count sweeps. Second, online latent subspace imputation paired with co-observed pairwise fusion preserves subtype recovery under missing assays: at $10\%$ missingness MIVS-CL leads all tested baselines across ARI, ACC, and prognostic separation, and at $50\%$ missingness it retains significant survival boundaries where zero-imputed graph and deep baselines fail. Third, external BRCA PAM50 concordance, Age/Stage-adjusted Cox models, and Reactome estrogen/ERBB enrichment match known tumor biology. No single method dominates every complete TCGA endpoint, and parameter-free MCGC reaches a higher arithmetic mean; MIVS-CL's strength lies in handling cross-assay heterogeneity and missing clinical blocks. Future work will benchmark directly against the official deep MAVS implementation, IMSC-AGL, GIMC, and recent deep incomplete-view baselines under 5{,}000-permutation testing on native unaligned TCGA cohorts, conduct formal hyperparameter sensitivity and convergence analyses, and infer cluster counts from $\Delta\lambda_c$ eigengaps.
+
+\FloatBarrier
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

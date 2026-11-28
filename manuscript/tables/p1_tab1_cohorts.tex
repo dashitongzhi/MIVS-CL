@@ -1,0 +1,26 @@
+\begin{table*}[t]
+\centering
+\caption{Preprocessed 10-TCGA Multi-Omics Cancer Cohorts (Aligned Tumor Samples, Overall Survival $T>0$, Top-2{,}000 Variance Selection)}
+\label{tab:p1_cohorts}
+\scriptsize
+\renewcommand{\arraystretch}{1.14}
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{lllrrrrrrrc}
+\toprule
+Cohort & Cancer Type & Match & $n$ & Events (\%) & $k$ & \shortstack{$d_{\mathrm{exp}}$\\(raw $\rightarrow$ filt)} & \shortstack{$d_{\mathrm{methy}}$\\(raw $\rightarrow$ filt)} & \shortstack{$d_{\mathrm{mirna}}$\\(raw $\rightarrow$ filt)} & \shortstack{$\log_2$\\(exp/miR)} \\
+\midrule
+AML & Acute myeloid leukemia & 15-char & 148 & 92 (62.2\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 705 $\rightarrow$ 551 & Y / Y \\
+BIC & Breast carcinoma & 12-char & 623 & 81 (13.0\%) & 5 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 891 & Y / Y \\
+COAD & Colon adenocarcinoma & 15-char & 213 & 50 (23.5\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 705 $\rightarrow$ 612 & Y / Y \\
+GBM & Glioblastoma & 12-char & 271 & 218 (80.4\%) & 4 & 12,042 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 534 $\rightarrow$ 534 & N / N \\
+KIRC & Kidney clear cell & 15-char & 181 & 48 (26.5\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 795 & Y / Y \\
+LIHC & Liver hepatocellular & 15-char & 361 & 127 (35.2\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 851 & Y / Y \\
+LUSC & Lung squamous & 12-char & 336 & 137 (40.8\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 877 & Y / Y \\
+OV & Ovarian serous & 15-char & 287 & 173 (60.3\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 705 $\rightarrow$ 616 & Y / Y \\
+SARC & Sarcoma & 15-char & 257 & 97 (37.7\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 838 & Y / Y \\
+SKCM & Skin melanoma & 15-char & 436 & 212 (48.6\%) & 4 & 20,531 $\rightarrow$ 2,000 & 5,000 $\rightarrow$ 2,000 & 1,046 $\rightarrow$ 901 & Y / Y \\
+\midrule
+Total & 10 TCGA types & --- & 3,113 & 1,235 (39.7\%) & 4--5 & \shortstack{12,042--20,531\\$\rightarrow$ 2,000} & \shortstack{5,000\\$\rightarrow$ 2,000} & \shortstack{534--1,046\\$\rightarrow$ 534--901} & 9/10 $\log_2$ \\
+\bottomrule
+\end{tabular}
+\end{table*}

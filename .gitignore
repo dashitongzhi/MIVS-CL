@@ -1,0 +1,36 @@
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# macOS & Editors
+.DS_Store
+.vscode/
+.idea/
+
+# Raw downloaded datasets & scratch caches
+data/
+raw_data/
+*.h5
+*.h5ad
+*.tar.gz
+*.zip
+*.tmp
+
+# LaTeX build intermediates (keep main.tex, references.bib, figures/, tables/, and compiled PDFs)
+manuscript/*.aux
+manuscript/*.bbl
+manuscript/*.blg
+manuscript/*.fdb_latexmk
+manuscript/*.fls
+manuscript/*.log
+manuscript/*.out
+manuscript/*.toc
+manuscript/*.synctex.gz
+manuscript/*.xdv
