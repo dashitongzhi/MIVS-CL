@@ -2,6 +2,7 @@
 real unaligned partial TCGA cohorts, noise/scale stress, convergence trajectories, and hyperparameter sensitivity."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import platform
 import sys
@@ -43,6 +44,83 @@ from tcga_loader import (  # noqa: E402
 def sync_cuda() -> None:
     if torch.cuda.is_available():
         torch.cuda.synchronize()
+
+
+def permutation_logrank_p_fast(
+    times: np.ndarray,
+    events: np.ndarray,
+    labels: np.ndarray,
+    n_perm: int = 5000,
+    seed: int = 42,
+    device: torch.device | None = None,
+) -> float:
+    """Exact GPU/CPU batched 5,000-permutation multivariate log-rank p-value matching baselines.permutation_logrank_p."""
+    dev = device if device is not None else get_device()
+    times = np.asarray(times, dtype=np.float64)
+    events = np.asarray(events, dtype=np.float64)
+    labels = np.asarray(labels)
+    valid = np.isfinite(times) & np.isfinite(events) & (times > 0)
+    times, events, labels = times[valid], events[valid], labels[valid]
+    _, inv = np.unique(labels, return_inverse=True)
+    K = int(inv.max()) + 1 if len(inv) > 0 else 0
+    t_ev = np.unique(times[events > 0.5])
+    if K < 2 or len(t_ev) == 0:
+        return 1.0
+
+    R = (times[None, :] >= t_ev[:, None]).astype(np.float64)
+    N_m = np.maximum(R.sum(axis=1), 1e-12)
+    O_m = np.array([events[times == t].sum() for t in t_ev], dtype=np.float64)
+    factor_m = np.where(N_m > 1.0, O_m * (N_m - O_m) / np.maximum(N_m - 1.0, 1.0), 0.0)
+
+    obs_minus_exp = torch.tensor(events - ((O_m / N_m) @ R), dtype=torch.float64, device=dev)
+    diag_w = torch.tensor((factor_m / N_m) @ R, dtype=torch.float64, device=dev)
+    R_scaled = torch.tensor((np.sqrt(np.maximum(factor_m, 0.0)) / N_m)[:, None] * R, dtype=torch.float64, device=dev)
+
+    n = len(times)
+    G_obs = torch.zeros((1, n, K), dtype=torch.float64, device=dev)
+    G_obs[0, torch.arange(n, device=dev), torch.tensor(inv, dtype=torch.long, device=dev)] = 1.0
+
+    def _stats_batch(G_b: torch.Tensor) -> torch.Tensor:
+        Z = torch.einsum("n,bnk->bk", obs_minus_exp, G_b)
+        dval = torch.einsum("n,bnk->bk", diag_w, G_b)
+        U = torch.einsum("mn,bnk->bmk", R_scaled, G_b)
+        V = -torch.einsum("bmk,bml->bkl", U, U)
+        idx = torch.arange(K, device=dev)
+        V[:, idx, idx] += dval
+        Z_r = Z[:, :-1]
+        V_r = V[:, :-1, :-1] + 1e-12 * torch.eye(K - 1, dtype=torch.float64, device=dev).unsqueeze(0)
+        sol = torch.linalg.solve(V_r, Z_r.unsqueeze(-1)).squeeze(-1)
+        st = torch.sum(Z_r * sol, dim=1)
+        return torch.nan_to_num(st, nan=0.0, posinf=0.0, neginf=0.0)
+
+    T_obs = float(_stats_batch(G_obs)[0].item())
+    rng = np.random.default_rng(seed)
+    G_base = G_obs[0]
+    ge_count = 0
+    batch_size = 1000
+    done = 0
+    while done < n_perm:
+        bs = min(batch_size, n_perm - done)
+        perms = torch.tensor(np.argsort(rng.random((bs, n)), axis=1), dtype=torch.long, device=dev)
+        G_b = G_base[perms]
+        T_p = _stats_batch(G_b)
+        ge_count += int((T_p >= T_obs - 1e-12).sum().item())
+        done += bs
+    return float((1 + ge_count) / (1 + n_perm))
+
+
+def eval_with_fast_perm(
+    labels: np.ndarray,
+    surv_df: pd.DataFrame,
+    true_labels: np.ndarray | None = None,
+    embedding: np.ndarray | None = None,
+    device: torch.device | None = None,
+) -> Dict[str, float]:
+    metrics = evaluate_clustering(labels, true_labels=true_labels, survival_df=surv_df, embedding=embedding, compute_perm=False)
+    pp = permutation_logrank_p_fast(surv_df["time"].to_numpy(), surv_df["event"].to_numpy(), labels, n_perm=5000, seed=42, device=device)
+    metrics["perm_p"] = pp
+    metrics["neg_log10_perm_p"] = float(-np.log10(max(pp, 1e-300)))
+    return metrics
 
 
 def load_tcga_cohort_partial(
@@ -142,6 +220,11 @@ def main() -> None:
     gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
     print(f"[v3 Revision Suite] Python {platform.python_version()} | PyTorch {torch.__version__} | {dev} ({gpu_name})", flush=True)
 
+    # Parallel download of all 10 TCGA archives before sequential parsing
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(lambda c: download_and_extract_cohort(c, data_dir), COHORTS))
+    print("  All 10 TCGA archives downloaded & extracted.", flush=True)
+
     # Load clean 10 TCGA cohorts
     clean_loaded: Dict[str, tuple] = {}
     for cohort in COHORTS:
@@ -188,14 +271,12 @@ def main() -> None:
                         out = fn(views_p, k_c, masks)
                         sync_cuda()
                         elapsed = time.time() - t0
-                        metrics = evaluate_clustering(
+                        metrics = eval_with_fast_perm(
                             out["labels"],
+                            surv_df=surv_df,
                             true_labels=clean_refs[m_name],
-                            survival_df=surv_df,
                             embedding=out.get("F"),
-                            compute_perm=True,
-                            n_perm=5000,
-                            perm_seed=42,
+                            device=dev,
                         )
                         rows1.append(
                             {
@@ -246,13 +327,11 @@ def main() -> None:
                 out = fn(views_p, k_c, masks_p)
                 sync_cuda()
                 elapsed = time.time() - t0
-                metrics = evaluate_clustering(
+                metrics = eval_with_fast_perm(
                     out["labels"],
-                    survival_df=surv_p,
+                    surv_df=surv_p,
                     embedding=out.get("F"),
-                    compute_perm=True,
-                    n_perm=5000,
-                    perm_seed=42,
+                    device=dev,
                 )
                 rows2.append(
                     {
@@ -302,8 +381,8 @@ def main() -> None:
                     v_corr = corrupt_view(clean_views, view_idx=v_idx, noise_std=3.0, dropout_rate=0.50, seed=700 + 10 * v_idx + s_seed)
                     for m_name, fn in stress_methods.items():
                         out = fn(v_corr, k_c)
-                        metrics = evaluate_clustering(
-                            out["labels"], true_labels=clean_refs[m_name], survival_df=surv_df, embedding=out.get("F"), compute_perm=True, n_perm=5000, perm_seed=42
+                        metrics = eval_with_fast_perm(
+                            out["labels"], surv_df=surv_df, true_labels=clean_refs[m_name], embedding=out.get("F"), device=dev
                         )
                         w_c = float(out["final_weights"][v_idx]) if "final_weights" in out else np.nan
                         rows3.append(
@@ -329,8 +408,8 @@ def main() -> None:
                     ("MIVS-CL (w/o OpNorm)", {"use_op_norm": False}, ref_noop),
                 ]:
                     out = CLVSSC(k_c, dead_zone=0.0, seed=42, **kw).fit(v_imb)
-                    metrics = evaluate_clustering(
-                        out["labels"], true_labels=ref, survival_df=surv_df, embedding=out.get("F"), compute_perm=True, n_perm=5000, perm_seed=42
+                    metrics = eval_with_fast_perm(
+                        out["labels"], surv_df=surv_df, true_labels=ref, embedding=out.get("F"), device=dev
                     )
                     rows3.append(
                         {
@@ -380,8 +459,8 @@ def main() -> None:
             ("lambda_Z", 2.0, {"lambda_z": 2.0}),
             ("lambda_Z", 4.0, {"lambda_z": 4.0}),
             ("gamma_prune", 0.0, {"use_spectral_control": False}),
-            ("gamma_prune", 0.14, {}),
-            ("gamma_prune", 0.28, {"mu_max": 0.24}),
+            ("gamma_prune", 0.14, {"gamma_prune": 0.14}),
+            ("gamma_prune", 0.28, {"gamma_prune": 0.28}),
             ("r_shared", 16, {"shared_dim": 16}),
             ("r_shared", 24, {"shared_dim": 24}),
             ("r_shared", 32, {"shared_dim": 32}),
@@ -392,8 +471,8 @@ def main() -> None:
             k_c = CANONICAL_K[cohort]
             for param_name, param_val, kw in sweeps:
                 out = CLVSSC(k_c, dead_zone=0.0, seed=42, **kw).fit(views)
-                metrics = evaluate_clustering(
-                    out["labels"], survival_df=surv_df, embedding=out.get("F"), compute_perm=True, n_perm=5000, perm_seed=42
+                metrics = eval_with_fast_perm(
+                    out["labels"], surv_df=surv_df, embedding=out.get("F"), device=dev
                 )
                 rows4.append(
                     {

@@ -9,6 +9,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 RES_DIR = ROOT / "results_v2"
+RES3_DIR = ROOT / "results_v3"
 MS_DIR = ROOT / "manuscript"
 
 
@@ -40,6 +41,7 @@ def main() -> None:
         "p1_fig2_tcga_benchmark.pdf",
         "p1_fig3_partial_omics.pdf",
         "p1_fig4_clinical_biology.pdf",
+        "p1_fig5_revision_validation.pdf",
     ]
     for fn in req_figs:
         p = MS_DIR / "figures" / fn
@@ -50,10 +52,24 @@ def main() -> None:
         "p1_tab2_main_benchmark.tex",
         "p1_tab3_partial_ablation.tex",
         "p1_tab4_clinical_bio.tex",
+        "p1_tab5_incomplete_sota_real.tex",
     ]
     for fn in req_tabs:
         p = MS_DIR / "tables" / fn
         assert p.is_file() and p.stat().st_size > 100, f"Missing/empty table: {p}"
+
+    req_v3 = [
+        "incomplete_10tcga_v3.csv",
+        "real_partial_tcga_v3.csv",
+        "real_partial_leakage_v3.csv",
+        "noise_scale_stress_v3.csv",
+        "convergence_v3.json",
+        "hyperparam_sensitivity_v3.csv",
+        "environment_v3.json",
+    ]
+    for fn in req_v3:
+        p = RES3_DIR / fn
+        assert p.is_file() and p.stat().st_size > 0, f"Missing/empty v3 result: {p}"
 
     for doc_name, min_bytes in [("README.md", 800), ("STUDY_GUIDE_CN.md", 3000)]:
         doc_path = ROOT / doc_name
@@ -123,6 +139,24 @@ def main() -> None:
     mir = mod_ab[mod_ab["config"] == "miRNA"]
     assert f"{float(mir['neg_log10_perm_p'].mean()):.3f}" == "0.864"
 
+    inc10 = pd.read_csv(RES3_DIR / "incomplete_10tcga_v3.csv")
+    g1 = inc10.groupby(["missing_rate", "method"]).mean(numeric_only=True)
+    assert f"{g1.loc[(0.3, 'MIVS-CL'), 'clean_retention_ari']:.3f}" == "0.431"
+    assert f"{g1.loc[(0.3, 'MIVS-CL'), 'neg_log10_perm_p']:.3f}" == "1.597"
+    assert f"{g1.loc[(0.5, 'MIVS-CL'), 'clean_retention_ari']:.3f}" == "0.261"
+    real_p = pd.read_csv(RES3_DIR / "real_partial_tcga_v3.csv")
+    assert int(real_p[real_p["method"] == "MIVS-CL"]["n_total"].sum()) == 4824
+    leak = pd.read_csv(RES3_DIR / "real_partial_leakage_v3.csv")
+    assert f"{float(leak[leak['method'] == 'MIVS-CL']['leakage_nmi'].mean()):.3f}" == "0.031"
+    assert f"{float(leak[leak['method'] == 'MIVS-CL']['leakage_cramers_v'].mean()):.3f}" == "0.144"
+    assert f"{float(leak[leak['method'] == 'SNF (0-imp)']['leakage_nmi'].mean()):.3f}" == "0.310"
+    assert f"{float(leak[leak['method'] == 'SNF (0-imp)']['leakage_cramers_v'].mean()):.3f}" == "0.413"
+    kirc_pat = leak[(leak["cohort"] == "KIRC") & (leak["method"] == "MIVS-CL")].iloc[0]
+    assert f"{float(kirc_pat['pattern_surv_neg_log10_p']):.3f}" == "2.288"
+    stress = pd.read_csv(RES3_DIR / "noise_scale_stress_v3.csv")
+    nc = stress[stress["experiment"] == "noise_corruption"]
+    assert f"{float(nc[nc['method'] == 'MIVS-CL']['w_target'].mean()):.3f}" == "0.014"
+
     tex = (MS_DIR / "main.tex").read_text()
     for bad_p1 in ["Building upon", "extending MAVS", "its precursor"]:
         assert bad_p1 not in tex, f"Stale MAVS-supplement phrase {bad_p1!r} found in manuscript/main.tex"
@@ -130,19 +164,23 @@ def main() -> None:
     expected_tokens = [
         "3{,}113",
         "1{,}235",
+        "4{,}824",
+        "1{,}708",
         "1.248",
         "1.299",
         "0.509",
         "1.056",
         "0.659",
         "23/40",
-        "0.751",
-        "0.901",
-        "2.509",
-        "1.522",
-        "0.959",
-        "2.099",
-        "1.351",
+        "0.431",
+        "1.597",
+        "0.261",
+        "0.014",
+        "0.031",
+        "0.310",
+        "0.144",
+        "0.413",
+        "2.288",
         "0.681",
         "0.487",
         "0.864",
@@ -158,7 +196,7 @@ def main() -> None:
 
     print(
         f"PAPER1_VERIFICATION_PASSED | PDF SHA-256={h1[:16]}... | "
-        "11 v2 files, 4 figs, 4 tabs, clean log, docs, and CSV claims verified."
+        "11 v2 + 7 v3 files, 5 figs, 5 tabs, clean log, docs, and CSV claims verified."
     )
 
 

@@ -135,6 +135,13 @@ DISPLAY_P1: Dict[str, str] = {
     "Attention-MOAE": "Attention-MOAE",
     "Subtype-GAN": "Subtype-GAN",
     "Subtype-GAN (0-imp)": "Subtype-GAN (0-imp)",
+    "IMSC-AGL": "IMSC-AGL",
+    "GIMC": "GIMC",
+    "UEAF": "UEAF",
+    "MIVS-CL": "MIVS-CL",
+    "MIVS-OpenLoop": "MIVS-OpenLoop",
+    "MIVS-OpenLoop (0-imp)": "MIVS-OpenLoop (0-imp)",
+    "Uniform (w/o FB)": "Uniform (w/o FB)",
 }
 
 
@@ -667,47 +674,21 @@ def write_p1_tab2_main_benchmark(bench: pd.DataFrame, ksens: pd.DataFrame) -> No
 
 
 def write_p1_tab3_partial_ablation(
-    bench: pd.DataFrame, ksens: pd.DataFrame, partial: pd.DataFrame, mod_ab: pd.DataFrame
+    bench: pd.DataFrame, ksens: pd.DataFrame, mod_ab: pd.DataFrame
 ) -> None:
     lines = [
         r"\begin{table*}[t]",
         r"\centering",
-        r"\caption{Incomplete Multi-Omics Retention (Missing $0\%\text{--}50\%$ across BIC, KIRC, LIHC, GBM) and Clean Architecture Ablations}",
+        r"\caption{Clean 10-TCGA Component and Orthogonal Separation Ablations (5{,}000 Permutations, $k$-Sweep, and Silhouette)}",
         r"\label{tab:p1_partial_ablation}",
         r"\scriptsize",
         r"\renewcommand{\arraystretch}{1.05}",
-        r"\setlength{\tabcolsep}{2.8pt}",
+        r"\setlength{\tabcolsep}{3.2pt}",
         r"\begin{tabular}{lccccc}",
         r"\toprule",
-        r"\multicolumn{6}{c}{\textbf{(a) Incomplete Multi-Omics Survival \& Label Retention (ARI / ACC / $-\log_{10}p_{\mathrm{asymp}}$, 4 Cohorts $\times$ 3 Seeds)}} \\",
-        r"\midrule",
-        r"Method & \shortstack{0\% Clean\\($-\log_{10}p$)} & \shortstack{10\% Missing\\(ARI / ACC / $-\log_{10}p$)} & \shortstack{30\% Missing\\(ARI / ACC / $-\log_{10}p$)} & \shortstack{50\% Missing\\(ARI / ACC / $-\log_{10}p$)} & Handling Mode \\",
-        r"\midrule",
-    ]
-    p_methods = [
-        ("CL-VSSC (No-DZ PI)", "Mask subspace"),
-        ("CL-VSSC (DZ-PI)", "Mask + dead-zone"),
-        ("NEMO", "Co-obs. intersection"),
-        ("SNF (0-imp)", "Zero imputation"),
-        ("OpenLoop_MAVS (0-imp)", "Zero imputation"),
-        ("Subtype-GAN (0-imp)", "Zero imputation"),
-    ]
-    g = partial.groupby(["method", "missing_rate"])[["clean_retention_ari", "clean_retention_acc", "neg_log10_p"]].mean()
-    for m, mode in p_methods:
-        p0 = g.loc[(m, 0.0), "neg_log10_p"]
-        s10 = f"{g.loc[(m, 0.1), 'clean_retention_ari']:.3f} / {g.loc[(m, 0.1), 'clean_retention_acc']:.3f} / {g.loc[(m, 0.1), 'neg_log10_p']:.3f}"
-        s30 = f"{g.loc[(m, 0.3), 'clean_retention_ari']:.3f} / {g.loc[(m, 0.3), 'clean_retention_acc']:.3f} / {g.loc[(m, 0.3), 'neg_log10_p']:.3f}"
-        s50 = f"{g.loc[(m, 0.5), 'clean_retention_ari']:.3f} / {g.loc[(m, 0.5), 'clean_retention_acc']:.3f} / {g.loc[(m, 0.5), 'neg_log10_p']:.3f}"
-        lbl = f"\\textbf{{{DISPLAY_P1[m]}}}" if m == "CL-VSSC (No-DZ PI)" else DISPLAY_P1[m]
-        lines.append(f"{lbl} & {p0:.3f} & {s10} & {s30} & {s50} & {mode} \\\\")
-
-    lines.extend([
-        r"\midrule",
-        r"\multicolumn{6}{c}{\textbf{(b) Clean 10-TCGA Component Ablation (5{,}000 Permutations, $k$-Sweep, and Latent Cluster Compactness)}} \\",
-        r"\midrule",
         r"Variant & \shortstack{Clean Sig.\\($p_{\mathrm{perm}}{<}0.05$)} & \shortstack{Mean\\$-\log_{10}p_{\mathrm{perm}}$} & \shortstack{Median\\$-\log_{10}p_{\mathrm{perm}}$} & \shortstack{$k$-Sweep\\(/40)} & Mean Silhouette \\",
         r"\midrule",
-    ])
+    ]
     ab_methods = [
         "CL-VSSC (No-DZ PI)",
         "CL-VSSC (DZ-PI)",
@@ -816,10 +797,144 @@ def write_clinical_bio_table(
     out_path.write_text("\n".join(lines) + "\n")
 
 
+def make_p1_fig5_revision_validation(stress: pd.DataFrame, conv: Dict[str, object], sens: pd.DataFrame) -> None:
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.6, 3.85))
+
+    # (a) Corrupted-modality stress: ARI vs corrupted-view weight suppression
+    nc = stress[stress["experiment"] == "noise_corruption"]
+    m_order = ["MIVS-CL", "Uniform (w/o FB)", "MIVS-OpenLoop", "MCGC", "NEMO", "SNF"]
+    ari_vals = [float(nc[nc["method"] == m]["clean_retention_ari"].mean()) for m in m_order]
+    w_vals = [float(nc[nc["method"] == m]["w_target"].mean()) for m in m_order]
+    cols_a = ["#0072B2", "#4D4D4D", "#D55E00", "#E69F00", "#CC79A7", "#009E73"]
+    x_a = np.arange(len(m_order))
+    bars = ax1.bar(x_a, ari_vals, width=0.58, color=cols_a, alpha=0.88)
+    for b, av, wv in zip(bars, ari_vals, w_vals):
+        lbl = f"{av:.2f}\n(w={wv:.2f})" if np.isfinite(wv) else f"{av:.2f}"
+        ax1.text(b.get_x() + b.get_width() / 2, av + 0.015, lbl, ha="center", va="bottom", fontsize=6.0)
+    ax1.set_xticks(x_a)
+    ax1.set_xticklabels(["MIVS-CL", "Uniform", "OpenLoop", "MCGC", "NEMO", "SNF"], rotation=20, ha="right", fontsize=7.0)
+    ax1.set_ylim(0.0, 0.62)
+    ax1.set_ylabel("Clean subtype retention (ARI)")
+    ax1.set_title(r"(a) Corrupted-Modality Stress ($\sigma=3$, $50\%$ drop)", pad=7)
+    ax1.grid(axis="y", alpha=0.20, ls=":")
+
+    # (b) 45-step empirical convergence (relative delta_Z)
+    conv_cols = {"AML": "#0072B2", "BIC": "#D55E00", "GBM": "#009E73", "KIRC": "#CC79A7", "LIHC": "#E69F00"}
+    for coh, d in conv.items():
+        dz = np.asarray(d["delta_z_history"], dtype=float)
+        iters = np.arange(1, len(dz) + 1)
+        ax2.semilogy(iters, dz, lw=1.7, color=conv_cols.get(coh, "#333333"), label=f"{coh} ({dz[0]:.2f}->{dz[-1]:.3f})")
+    ax2.set_xlabel("Closed-loop iteration $t$")
+    ax2.set_ylabel(r"Relative subspace step $\|\Delta Z\|_F / \|Z\|_F$")
+    ax2.set_title("(b) Empirical Convergence (45 Iterations)", pad=7)
+    ax2.grid(alpha=0.22, ls=":")
+    ax2.legend(loc="upper right", frameon=True, framealpha=0.93, fontsize=6.2)
+
+    # (c) Hyperparameter sensitivity (10-TCGA median -log10 perm p)
+    p_groups = [
+        ("tau", r"$\tau$", [0.10, 0.20, 0.40], 0.20),
+        ("eta_w", r"$\eta_w$", [0.15, 0.30, 0.50], 0.30),
+        ("lambda_Z", r"$\lambda_Z$", [1.0, 2.0, 4.0], 2.0),
+        ("gamma_prune", r"$\gamma_{\mathrm{prune}}$", [0.0, 0.14, 0.28], 0.14),
+        ("r_shared", r"$r$", [16.0, 24.0, 32.0], 24.0),
+    ]
+    y_c, vals_c, cols_c, lbls_c, sigs_c = [], [], [], [], []
+    idx_c = 0
+    for pname, ptex, pvals, pdef in p_groups:
+        for pv in pvals:
+            sub = sens[(sens["param_name"] == pname) & (np.isclose(sens["param_val"], pv))]
+            med_p = float(sub["neg_log10_perm_p"].median())
+            sig_c = int((sub["perm_p"] < 0.05).sum())
+            is_def = np.isclose(pv, pdef)
+            y_c.append(idx_c)
+            vals_c.append(med_p)
+            cols_c.append("#0072B2" if is_def else "#8DA6C4")
+            sigs_c.append(sig_c)
+            pv_str = f"{int(pv)}" if pv >= 10 else f"{pv:.2g}"
+            lbls_c.append(f"{ptex}={pv_str}" + (" *" if is_def else ""))
+            idx_c += 1
+    ax3.barh(y_c, vals_c, height=0.68, color=cols_c, alpha=0.90)
+    ax3.axvline(1.301, color="#888888", ls="--", lw=0.9)
+    for yc, vc, sc in zip(y_c, vals_c, sigs_c):
+        ax3.text(vc + 0.03, yc, f"{vc:.2f} ({sc}/10)", va="center", ha="left", fontsize=5.8)
+    ax3.set_yticks(y_c)
+    ax3.set_yticklabels(lbls_c, fontsize=6.2)
+    ax3.invert_yaxis()
+    ax3.set_xlim(0.0, 1.82)
+    ax3.set_xlabel(r"10-TCGA median $-\log_{10}(p_{\mathrm{perm}})$ (* default)")
+    ax3.set_title("(c) Hyperparameter Sensitivity (5,000 Perms)", pad=7)
+    ax3.grid(axis="x", alpha=0.20, ls=":")
+
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(FIG_DIR / "p1_fig5_revision_validation.pdf", bbox_inches="tight")
+    plt.close(fig)
+
+
+def write_p1_tab5_incomplete_sota_real(inc10: pd.DataFrame, real_p: pd.DataFrame, leak: pd.DataFrame) -> None:
+    lines = [
+        r"\begin{table*}[t]",
+        r"\centering",
+        r"\caption{Extended Incomplete Multi-View SOTA Comparison Across All 10 TCGA Cohorts and Real Unaligned Partial Cohorts (5{,}000 Permutations)}",
+        r"\label{tab:p1_incomplete_sota}",
+        r"\scriptsize",
+        r"\renewcommand{\arraystretch}{1.05}",
+        r"\setlength{\tabcolsep}{1.8pt}",
+        r"\begin{tabular}{lccccc}",
+        r"\toprule",
+        r"\multicolumn{6}{c}{\textbf{(a) 10-TCGA Missing-Block Benchmark (ARI / ACC / $-\log_{10}p_{\mathrm{perm}}$ across 10 Cohorts $\times$ 3 Seeds = 30 Runs)}} \\",
+        r"\midrule",
+        r"Method & 10\% Missing & 30\% Missing & 50\% Missing & \shortstack{Sig.\ Runs\\(10/30/50\%)} & Handling Mode \\",
+        r"\midrule",
+    ]
+    inc_methods = [
+        ("MIVS-CL", "Online mask subspace"),
+        ("NEMO", "Co-obs. intersection"),
+        ("IMSC-AGL", "Masked self-rep. graph"),
+        ("GIMC", "Locality diffusion NMF"),
+        ("UEAF", "Reverse-proj. inference"),
+        ("MIVS-OpenLoop (0-imp)", "Zero imputation"),
+        ("SNF (0-imp)", "Zero imputation"),
+    ]
+    g1 = inc10.assign(sig=(inc10["perm_p"] < 0.05).astype(int)).groupby(["method", "missing_rate"])[
+        ["clean_retention_ari", "clean_retention_acc", "neg_log10_perm_p", "sig"]
+    ].agg({"clean_retention_ari": "mean", "clean_retention_acc": "mean", "neg_log10_perm_p": "mean", "sig": "sum"})
+    for m, mode in inc_methods:
+        s10 = f"{g1.loc[(m, 0.1), 'clean_retention_ari']:.3f} / {g1.loc[(m, 0.1), 'clean_retention_acc']:.3f} / {g1.loc[(m, 0.1), 'neg_log10_perm_p']:.3f}"
+        s30 = f"{g1.loc[(m, 0.3), 'clean_retention_ari']:.3f} / {g1.loc[(m, 0.3), 'clean_retention_acc']:.3f} / {g1.loc[(m, 0.3), 'neg_log10_perm_p']:.3f}"
+        s50 = f"{g1.loc[(m, 0.5), 'clean_retention_ari']:.3f} / {g1.loc[(m, 0.5), 'clean_retention_acc']:.3f} / {g1.loc[(m, 0.5), 'neg_log10_perm_p']:.3f}"
+        sg = f"{int(g1.loc[(m, 0.1), 'sig'])} / {int(g1.loc[(m, 0.3), 'sig'])} / {int(g1.loc[(m, 0.5), 'sig'])}"
+        lbl = f"\\textbf{{{m}}}" if m == "MIVS-CL" else m
+        lines.append(f"{lbl} & {s10} & {s30} & {s50} & {sg} & {mode} \\\\")
+
+    lines.extend([
+        r"\midrule",
+        r"\multicolumn{6}{c}{\textbf{(b) Real Unaligned Partial TCGA Cohorts ($N_{\mathrm{total}}=4{,}824$ Patients, $1{,}708$ Partially Observed across 10/10 Cohorts)}} \\",
+        r"\midrule",
+        r"Method & \shortstack{Sig.\ Cohorts\\($p_{\mathrm{perm}}{<}0.05$)} & \shortstack{Mean / Med.\\$-\log_{10}p_{\mathrm{perm}}$} & \shortstack{Mean\\Silhouette} & \shortstack{Mask Leakage\\(NMI / $V$)} & \shortstack{Mean T4\\Time (s)} \\",
+        r"\midrule",
+    ])
+    real_methods = ["MIVS-CL", "NEMO", "IMSC-AGL", "GIMC", "UEAF", "SNF (0-imp)"]
+    for m in real_methods:
+        sub = real_p[real_p["method"] == m]
+        lsub = leak[leak["method"] == m]
+        sig_c = int((sub["perm_p"] < 0.05).sum())
+        mn = float(sub["neg_log10_perm_p"].mean())
+        md = float(sub["neg_log10_perm_p"].median())
+        sil = float(sub["silhouette"].mean())
+        lnmi = float(lsub["leakage_nmi"].mean())
+        lcv = float(lsub["leakage_cramers_v"].mean())
+        rt = float(sub["runtime_sec"].mean())
+        lbl = f"\\textbf{{{m}}}" if m == "MIVS-CL" else m
+        lines.append(f"{lbl} & {sig_c}/10 & {mn:.3f} / {md:.3f} & {sil:.3f} & {lnmi:.3f} / {lcv:.3f} & {rt:.3f} \\\\")
+
+    lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table*}"])
+    (TAB_DIR / "p1_tab5_incomplete_sota_real.tex").write_text("\n".join(lines) + "\n")
+
 
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     TAB_DIR.mkdir(parents=True, exist_ok=True)
+    RES3_DIR = ROOT / "results_v3"
     summary = pd.read_csv(RES2_DIR / "cohort_summary_v2.csv")
     bench = pd.read_csv(RES2_DIR / "tcga_benchmark_v2.csv")
     ksens = pd.read_csv(RES2_DIR / "k_sensitivity_v2.csv")
@@ -830,15 +945,23 @@ def main() -> None:
     cox = pd.read_csv(RES2_DIR / "clinical_cox_v2.csv")
     reactome = pd.read_csv(RES2_DIR / "reactome_pathways_v2.csv")
     mod_ab = pd.read_csv(RES2_DIR / "modality_ablation_v2.csv")
+    inc10 = pd.read_csv(RES3_DIR / "incomplete_10tcga_v3.csv")
+    real_p = pd.read_csv(RES3_DIR / "real_partial_tcga_v3.csv")
+    leak = pd.read_csv(RES3_DIR / "real_partial_leakage_v3.csv")
+    stress = pd.read_csv(RES3_DIR / "noise_scale_stress_v3.csv")
+    conv = json.loads((RES3_DIR / "convergence_v3.json").read_text())
+    sens = pd.read_csv(RES3_DIR / "hyperparam_sensitivity_v3.csv")
 
     make_p1_fig1_framework()
     make_p1_fig2_tcga_benchmark(bench, ksens)
     make_p1_fig3_partial_omics(partial, mod_ab, bench)
     make_clinical_biology_figure(assign, bench, pam50, cox, reactome, FIG_DIR / "p1_fig4_clinical_biology.pdf")
+    make_p1_fig5_revision_validation(stress, conv, sens)
     write_p1_tab1_cohorts(summary)
     write_p1_tab2_main_benchmark(bench, ksens)
-    write_p1_tab3_partial_ablation(bench, ksens, partial, mod_ab)
+    write_p1_tab3_partial_ablation(bench, ksens, mod_ab)
     write_clinical_bio_table(cox, conc, reactome, TAB_DIR / "p1_tab4_clinical_bio.tex", "MIVS-CL", "tab:p1_clinical")
+    write_p1_tab5_incomplete_sota_real(inc10, real_p, leak)
     print("Generated Paper 1 assets:", len(list(FIG_DIR.glob("*.pdf"))), "figs,", len(list(TAB_DIR.glob("*.tex"))), "tabs")
 
 if __name__ == "__main__":

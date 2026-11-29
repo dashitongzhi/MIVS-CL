@@ -253,6 +253,7 @@ class CLVSSC:
         mu_init: float = 0.0,
         eta_mu: float = 0.05,
         mu_max: float = 0.12,
+        gamma_prune: float = 0.14,
         eps_spec: float = 0.02,
         use_feedback: bool = True,
         use_spectral_control: bool = True,
@@ -284,6 +285,7 @@ class CLVSSC:
         self.mu_init = mu_init
         self.eta_mu = eta_mu
         self.mu_max = mu_max
+        self.gamma_prune = gamma_prune
         self.eps_spec = eps_spec
         self.use_feedback = use_feedback
         self.use_spectral_control = use_spectral_control
@@ -521,7 +523,7 @@ class CLVSSC:
                 f_norms = F.norm(dim=1, keepdim=True).clamp_min(1e-8)
                 F_unit_t = F / f_norms
                 H = torch.cdist(F_unit_t, F_unit_t, p=2.0).pow(2)
-                S_target = (S_weighted - (0.14 * mu / k_nn) * H).clamp_min(0.0)
+                S_target = (S_weighted - (self.gamma_prune * mu / k_nn) * H).clamp_min(0.0)
             else:
                 S_target = S_weighted.clamp_min(0.0)
             S_target.fill_diagonal_(0.0)
@@ -648,6 +650,7 @@ class CLVSSCAnchor:
         mu_init: float = 0.0,
         eta_mu: float = 0.05,
         mu_max: float = 0.12,
+        gamma_prune: float = 0.14,
         eps_spec: float = 0.02,
         use_feedback: bool = True,
         use_spectral_control: bool = True,
@@ -681,6 +684,7 @@ class CLVSSCAnchor:
         self.mu_init = mu_init
         self.eta_mu = eta_mu
         self.mu_max = mu_max
+        self.gamma_prune = gamma_prune
         self.eps_spec = eps_spec
         self.use_feedback = use_feedback
         self.use_spectral_control = use_spectral_control
